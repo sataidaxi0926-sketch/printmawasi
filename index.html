@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>プリント回し</title>
+<meta name="claude:search" content="教室でプリントを後ろに回す3Dリズムゲーム。枚数を見て上下左右にフリックし、テンポに合わせて続ける。PRINT PASS、学校のプリント渡しゲーム。">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@800&display=swap" rel="stylesheet">
+<style>
+:root{--card:#fffdf6;--ink:#24344d;--go:#e8833a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--card:#1f2a3d;--ink:#f4efe2}}
+:root[data-theme="dark"]{--card:#1f2a3d;--ink:#f4efe2}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--card);color:var(--ink);font-family:"M PLUS Rounded 1c",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage{position:relative;height:100%}
+canvas{display:block}
+#hud{position:absolute;top:8px;left:0;right:0;text-align:center;pointer-events:none;color:#fff;text-shadow:0 2px 0 #24344d,0 0 8px #24344d}
+#score{font-size:56px;line-height:1.1}
+#msg{font-size:24px;min-height:32px}
+#help{position:absolute;bottom:8px;left:8px;right:8px;text-align:center;font-size:13px;background:var(--card);border-radius:12px;padding:6px;pointer-events:none}
+#panel{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(84%,340px);background:var(--card);border:4px solid var(--go);border-radius:20px;padding:18px;text-align:center}
+#panel h1{margin:0 0 8px;font-size:30px}
+#panel p{margin:6px 0;line-height:1.7}
+button{font:inherit;font-size:20px;background:var(--go);color:#fff;border:0;border-radius:99px;padding:12px 32px;margin-top:8px}
+#panel.over{top:10px;transform:translateX(-50%);padding:10px}
+#panel.over h1{font-size:22px;margin:0}
+#line{font-size:22px;color:var(--go)}
+#adj button{font-size:18px;padding:4px 16px;margin:0 8px}
+#share a,#share button{display:inline-block;font:inherit;font-size:15px;color:#fff;background:#24344d;border:0;border-radius:99px;padding:6px 14px;margin:6px 3px 0;text-decoration:none}
+#sharetext{width:100%;box-sizing:border-box;-webkit-user-select:text;user-select:text;font-size:13px}
+</style>
+</head>
+<body>
+<div id="stage">
+<div id="hud"><div id="score">0</div><div id="bpm">120 BPM</div><div id="msg"></div></div>
+<div id="help">3枚 ↓後ろへ　4枚 ←→多い　2枚 ↑少ない</div>
+<div id="panel">
+<h1 id="title">プリント回し</h1>
+<p id="text">届くプリントは<b>3枚</b>が正解。<br>「ドン」に合わせてフリック！<br>3枚は下、4枚は左右、2枚は上。</p>
+<button id="start">はじめる</button>
+<div id="share" hidden><a id="tw" target="_blank" rel="noopener">Xで共有</a><a id="ln" target="_blank" rel="noopener">LINEで共有</a><button id="copy">コピー</button><textarea id="sharetext" rows="3" readonly hidden></textarea></div>
+<p id="best"></p>
+<div id="adj">判定調整<button id="minus">−</button><span id="off"></span><button id="plus">＋</button><br><small>「遅すぎ」が多いときは＋、「早すぎ」は−</small></div>
+</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), T=THREE, WIN=.17;
+const scene=new T.Scene(); scene.background=new T.Color(0xf3e6c8);
+const cam=new T.PerspectiveCamera(55,1,.1,60);
+const ren=new T.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));
+$('stage').prepend(ren.domElement);
+scene.add(new T.HemisphereLight(0xffffff,0x8a7560,.75));
+const sun=new T.DirectionalLight(0xffffff,.45); sun.position.set(3,6,4); scene.add(sun);
+function mesh(geo,color,x,y,z,parent=scene){
+  const m=new T.Mesh(geo,new T.MeshLambertMaterial({color}));
+  m.position.set(x,y,z); parent.add(m); return m;
+}
+const box=(w,h,d,c,x,y,z,p)=>mesh(new T.BoxGeometry(w,h,d),c,x,y,z,p);
+const ball=(r,c,x,y,z,p)=>mesh(new T.SphereGeometry(r,24,18),c,x,y,z,p);
+const cyl=(a,b,h,c,x,y,z,p)=>mesh(new T.CylinderGeometry(a,b,h,20),c,x,y,z,p);
+box(20,.1,20,0xc79a62,0,-1,0);
+box(9,3.4,.1,0xd9813f,0,2,-5); box(8.6,3,.12,0x3f7d5c,0,2,-4.98);
+function desk(x,z){
+  box(2,.12,1.1,0xe2b56f,x,.2,z);
+  for(const i of[-.85,.85])box(.1,1.2,.1,0x6d7580,x+i,-.45,z);
+}
+desk(0,1.2); desk(0,-1.1); desk(0,-3.4);
+for(const [x,z] of [[0,-.1],[0,-2.4],[-2.5,2.2],[-2.5,-.1],[-2.5,-2.4],[2.5,2.2],[2.5,-.1],[2.5,-2.4]]){
+  box(.95,.1,.7,0x9a6a3a,x,-.2,z+.2); box(.95,.55,.1,0x9a6a3a,x,.15,z+.65);
+  for(const i of[-.4,.4])box(.08,.75,.08,0x6d7580,x+i,-.6,z+.55);
+}
+for(const x of[-2.5,2.5])for(const z of[1.2,-1.1,-3.4]){desk(x,z);}
+function person(x,z,shirt,hair){
+  const g=new T.Group(); g.position.set(x,0,z); scene.add(g);
+  cyl(.42,.58,1.2,shirt,0,.45,0,g);
+  ball(.46,0xf0c39b,0,1.45,0,g);
+  ball(.49,hair,0,1.53,.07,g);
+  const arm=cyl(.13,.13,1,shirt,.55,.75,.3,g); arm.rotation.x=1.2;
+  const rest=cyl(.13,.13,.9,shirt,-.48,.55,-.45,g); rest.rotation.x=1.3;
+  return g;
+}
+const front=person(0,-.1,0x35507a,0x6b4428);
+const first=person(0,-2.4,0x6d87a8,0x33241b);
+const teacher=person(-1.3,-4.1,0x7a3f55,0x1d1a18); teacher.scale.set(1.2,1.4,1.2);
+teacher.children[2].position.set(0,1.65,-.12);
+for(const x of[-.16,.16])ball(.055,0x1d1a18,x,1.48,.44,teacher);
+box(.18,.04,.04,0x9a3b3b,0,1.27,.43,teacher);
+const newSheet=()=>box(.6,.08,.45,0xffffff,0,0,0);
+const tSheet=newSheet(), COLS=[-2.5,0,2.5], hops=[];
+const sides=[-2.5,2.5].map(x=>[-2.4,-.1,2.2].map(z=>person(x,z,0x44597a,0x3b2a20)));
+for(const col of [...sides,[first,front]])col.forEach((who,j)=>{
+  const next=col[j+1]; if(!next&&col.length<3)return;
+  const p=who.position;
+  hops.push({who,sheet:newSheet(),a:[p.x+.4,1.35,p.z+.4],b:[p.x,1.25,next?next.position.z-.4:p.z+2]});
+});
+function arc(s,a,b,k){
+  s.position.set(a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k+Math.sin(k*Math.PI)*.45,a[2]+(b[2]-a[2])*k);
+}
+
+function bundle(n,color){
+  const g=new T.Group();
+  const sheet=(w,h,color,x,y,z)=>{
+    const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color}));
+    m.position.set(x,y,z); g.add(m);
+  };
+  for(let i=0;i<n;i++){
+    const k=i-(n-1)/2, x=k*.23, y=k*.2, z=-i*.06;
+    sheet(.7,.94,0x111a2b,x,y,z);
+    sheet(.63,.87,color,x,y,z+.01);
+  }
+  g.rotation.x=-.55; scene.add(g); return g;
+}
+const from=new T.Vector3(0,2.6,-.5), to=new T.Vector3(0,1.25,2.5);
+
+let out,ac,playing=false,notes=[],gone=[],sounds=[],cursor,count,score,bpm,jump=0,overAt=0,best=0;
+try{best=+localStorage.getItem('best')||0}catch(e){}
+function rank(s){
+  return [[100,'プリントの神'],[70,'先生の右腕'],[50,'生徒会長'],[30,'学級委員'],[20,'プリント係'],[10,'日直'],[5,'プリント見習い'],[0,'寝ぼけ新入生']].find(r=>s>=r[0])[1];
+}
+const showBest=()=>$('best').textContent='最高記録 '+best+'回（'+rank(best)+'）'; showBest();
+let off=0;
+try{off=+localStorage.getItem('off')||0}catch(e){}
+function setOff(d){
+  off=Math.max(-300,Math.min(300,off+d)); $('off').textContent=(off>0?'+':'')+off+'ms';
+  try{localStorage.setItem('off',off)}catch(e){}
+}
+setOff(0); $('minus').onclick=()=>setOff(-20); $('plus').onclick=()=>setOff(20);
+const judge=()=>now()-off/1000;
+function tone(t,f,d=.06,v=.2){
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.frequency.value=f; g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(g).connect(out); o.start(t); o.stop(t+d);
+  sounds.push(o); if(sounds.length>40)sounds.shift();
+}
+function don(t){
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.type='triangle'; o.frequency.setValueAtTime(320,t); o.frequency.exponentialRampToValueAtTime(80,t+.16);
+  g.gain.setValueAtTime(1,t); g.gain.exponentialRampToValueAtTime(.001,t+.24);
+  o.connect(g).connect(out); o.start(t); o.stop(t+.24);
+  sounds.push(o);
+  tone(t,1100,.025,.3);
+}
+function swish(dir){
+  const t=ac.currentTime, len=Math.floor(ac.sampleRate*.14);
+  const buf=ac.createBuffer(1,len,ac.sampleRate), d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.sin(Math.PI*i/len);
+  const s=ac.createBufferSource(), f=ac.createBiquadFilter(), g=ac.createGain();
+  s.buffer=buf; f.type='bandpass'; f.Q.value=1.2;
+  f.frequency.setValueAtTime(900,t); f.frequency.exponentialRampToValueAtTime(6000,t+.12);
+  g.gain.value=.3; s.connect(f).connect(g).connect(out); s.start(t);
+  const base=dir==='down'?1047:dir==='up'?1319:1175;
+  tone(t,base,.16,.16); tone(t+.045,base*1.5,.22,.14);
+}
+function synth(t,f0,f1,dur,vol,filters){
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.type='sawtooth'; o.frequency.setValueAtTime(f0,t); o.frequency.exponentialRampToValueAtTime(f1,t+dur);
+  g.gain.setValueAtTime(.001,t); g.gain.exponentialRampToValueAtTime(vol,t+.06);
+  g.gain.setValueAtTime(vol,t+dur*.6); g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  for(const [type,freq,q] of filters){
+    const f=ac.createBiquadFilter(); f.type=type; f.frequency.value=freq; f.Q.value=q;
+    o.connect(f).connect(g);
+  }
+  g.connect(out); o.start(t); o.stop(t+dur); sounds.push(o);
+}
+function stopSounds(){
+  sounds.forEach(o=>{try{o.stop()}catch(e){}}); sounds=[];
+}
+function gameOverSound(){
+  const t=ac.currentTime, vowel=[['bandpass',750,5],['bandpass',1150,7]];
+  [130,155,185,240,275,310].forEach((f,i)=>{
+    synth(t+i*.025,f,f*.82,1.2,.35,vowel);
+  });
+  [392,370,349,330].forEach((f,i)=>synth(t+i*.3,f,i<3?f*.98:f*.85,i<3?.27:.9,.22,[['lowpass',1300,2]]));
+}
+const now=()=>ac.currentTime-(ac.outputLatency||0);
+function add(t,b){
+  const r=Math.random(), n=count<3?3:r<.6?3:r<.8?2:4;
+  const color=count>=15&&Math.random()<.4?[0xffa8c0,0x9fd4ff,0xffe36e,0xa8e6a1][Math.floor(Math.random()*4)]:0xffffff;
+  notes.push({t,b,n,g:bundle(n,color)}); count++;
+}
+function generate(){
+  while(cursor<now()+2*60/bpm+.4){
+    bpm=Math.min(220,120+Math.floor(count/8)*5);
+    const b=60/bpm;
+    don(cursor); tone(cursor+b,440,.09,.3);
+    add(cursor,b);
+    if(count>8&&Math.random()<.22){
+      add(cursor+b,b);
+      don(cursor+b);
+      tone(Math.max(ac.currentTime,cursor-b),1320,.05,.1);
+    }
+    cursor+=2*b;
+  }
+}
+function start(){
+  if(performance.now()-overAt<600)return;
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)(); ac.resume();
+  if(!out){
+    out=ac.createGain(); out.gain.value=2.2;
+    const c=ac.createDynamicsCompressor(); c.threshold.value=-8; c.ratio.value=8;
+    out.connect(c).connect(ac.destination);
+  }
+  [...notes,...gone].forEach(o=>scene.remove(o.g));
+  stopSounds(); notes=[];gone=[];score=0;count=0;bpm=120;playing=true;
+  $('score').textContent=0; $('msg').textContent='よーい…'; $('panel').hidden=true; $('share').hidden=true; $('panel').classList.remove('over');
+  const b=60/bpm; cursor=ac.currentTime+4*b;
+  for(let i=0;i<4;i++)tone(ac.currentTime+.05+i*b,i<3?660:990);
+}
+let shareMsg='';
+function setShare(why){
+  shareMsg='「プリント回し」で'+score+'回連続！（最高'+best+'回）\n称号「'+rank(score)+'」\n'+why+'\n#プリント回し\n'+(location.hostname.includes('claude')?'https://claude.ai/artifact/4XV7WXkVZ6JSFTWGfohmR3':location.origin+location.pathname);
+  const q=encodeURIComponent(shareMsg);
+  $('tw').href='https://twitter.com/intent/tweet?text='+q;
+  $('ln').href='https://line.me/R/share?text='+q;
+  $('share').hidden=false; $('sharetext').hidden=true; $('copy').textContent='コピー';
+}
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(shareMsg);$('copy').textContent='コピーした！'}
+  catch(e){const a=$('sharetext');a.value=shareMsg;a.hidden=false;a.select()}
+};
+function over(why,detail){
+  setTimeout(()=>setShare(why));
+  notes.forEach((n,i)=>{n.g.visible=i===0});
+  if(notes[0]){notes[0].g.position.copy(to);notes[0].g.scale.setScalar(1.25)}
+  $('panel').classList.add('over');
+  playing=false; overAt=performance.now();
+  stopSounds();
+  gameOverSound();
+  if(score>best){best=score;try{localStorage.setItem('best',best)}catch(e){}}
+  showBest(); $('title').textContent='ゲームオーバー';
+  $('text').innerHTML='<b id="line">'+why+'</b><br>'+(detail?detail+'　':'')+'記録 '+score+'回<br>称号「<b>'+rank(score)+'</b>」';
+  $('start').textContent='もう一度'; $('panel').hidden=false; $('msg').textContent='';
+}
+function flick(dir){
+  if(!playing)return;
+  const n=notes[0], t=judge();
+  if(!n||t<n.t-WIN){ if(score||(n&&t>n.t-2*n.b))over('後ろの人「まだ配られてないって！」','早すぎ'); return; }
+  if(t>n.t+WIN)return over('後ろの人「早く回してよ〜」','遅すぎ');
+  const ok=n.n===3?dir==='down':n.n===2?dir==='up':dir==='left'||dir==='right';
+  if(!ok){
+    const d=dir==='left'||dir==='right'?'side':dir;
+    return over({
+      2:{down:'後ろの人「一枚足りねーよ！」',side:'隣の人「少ないのを押しつけないで！」'},
+      3:{up:'先生「ちゃんと3枚あるぞ？」',side:'後ろの人「俺の分、どこ行った！？」'},
+      4:{down:'後ろの人「一枚多いんだけど！」',up:'先生「足りないって…余ってるぞ」'}
+    }[n.n][d]);
+  }
+  notes.shift(); n.at=t; n.dir=dir; gone.push(n);
+  score++; $('score').textContent=score;
+  $('msg').textContent=dir==='up'?'先生、1枚足りないです！':dir!=='down'?'隣にあげる':Math.abs(t-n.t)<.07?'ぴったり！':'OK';
+  if(dir==='up')jump=1;
+  swish(dir);
+}
+$('start').onclick=start;
+const downs=new Map();
+addEventListener('pointerdown',e=>{if(e.target.id!=='start')downs.set(e.pointerId,[e.clientX,e.clientY])});
+addEventListener('pointermove',e=>{
+  const p=downs.get(e.pointerId); if(!p)return;
+  const x=e.clientX-p[0], y=e.clientY-p[1];
+  if(Math.hypot(x,y)<28)return;
+  downs.delete(e.pointerId);
+  flick(Math.abs(x)>Math.abs(y)?(x<0?'left':'right'):(y<0?'up':'down'));
+});
+for(const ev of['pointerup','pointercancel'])addEventListener(ev,e=>downs.delete(e.pointerId));
+addEventListener('keydown',e=>{
+  if(e.key.startsWith('Arrow')){e.preventDefault();if(!e.repeat)flick(e.key.slice(5).toLowerCase())}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)over('中断しました')});
+function resize(){
+  const w=$('stage').clientWidth,h=$('stage').clientHeight;
+  ren.setSize(w,h); cam.aspect=w/h;
+  cam.fov=w/h<.62?66:55; cam.updateProjectionMatrix();
+  cam.position.set(0,4.3,5.6); cam.lookAt(0,.6,-.3);
+}
+addEventListener('resize',resize); resize();
+ren.setAnimationLoop(()=>{
+  let turn=0;
+  if(playing){
+    generate(); const t=judge();
+    for(const n of notes){
+      const p=1-(n.t-t)/(2*n.b);
+      n.g.visible=p>=0;
+      n.g.position.lerpVectors(from,to,Math.min(Math.max(p,0),1.1));
+      if(p>0&&p<.5)turn=Math.sin(p*2*Math.PI);
+    }
+    $('bpm').textContent=bpm+' BPM';
+    if(notes[0]&&t>notes[0].t+WIN)over('後ろの人「ねえ、プリントまだ？」','間に合わなかった');
+    gone=gone.filter(n=>{
+      const k=(t-n.at)/.25, v={down:[0,-3],up:[0,2],left:[-3,0],right:[3,0]}[n.dir];
+      if(k>1){scene.remove(n.g);return false}
+      n.g.position.set(to.x+v[0]*k,to.y+v[1]*k,to.z);
+      return true;
+    });
+  }
+  front.rotation.y=turn*.8;
+  jump=Math.max(0,jump-.04); teacher.position.y=Math.sin(jump*Math.PI)*.6;
+  const u=performance.now()/1000, k=u%1, x=COLS[Math.floor(u)%3];
+  teacher.position.x+=(x-1.1-teacher.position.x)*.12;
+  tSheet.visible=k<.6;
+  if(k<.6)arc(tSheet,[teacher.position.x+.5,1.5,-3.6],[x,1.15,-2.9],k/.6);
+  teacher.rotation.y=.25;
+  for(const h of hops){
+    arc(h.sheet,h.a,h.b,k);
+    if(h.who!==front)h.who.rotation.y=Math.sin(k*Math.PI)*.7;
+  }
+  ren.render(scene,cam);
+});
+</script>
+</body>
+</html>
